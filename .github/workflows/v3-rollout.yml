@@ -2,6 +2,7 @@ name: v3-rollout
 
 # Rolls a branch's head out to every active customer on the Convox v3 rack in waves, canary first: product repo
 # shared/build/scripts/control-plane/rollout.mjs. Running it again after a stop goes on from where it stopped.
+# With CUSTOMERS, only those (the installer's bulk deploy).
 on:
   workflow_dispatch:
     inputs:
@@ -17,9 +18,12 @@ on:
       SOAK_MINUTES:
         description: 'minutes the canaries must stay healthy before wave 1'
         default: '10'
+      CUSTOMERS:
+        description: 'comma-separated customer names (empty: every active customer)'
+        required: false
 
 run-name: >
-  v3-rollout · ${{ inputs.GIT_BRANCH }} · ${{ inputs.MAX_PARALLEL }} at once
+  v3-rollout · ${{ inputs.GIT_BRANCH }} · ${{ inputs.MAX_PARALLEL }} at once${{ inputs.CUSTOMERS && ' · selected customers' || '' }}
 
 permissions:
   id-token: write
@@ -61,9 +65,10 @@ jobs:
           COMMIT: ${{ needs.image.outputs.commit }}
           MAX_PARALLEL: ${{ inputs.MAX_PARALLEL }}
           SOAK_MINUTES: ${{ inputs.SOAK_MINUTES }}
+          CUSTOMERS: ${{ inputs.CUSTOMERS }}
         run: |
           node shared/build/scripts/control-plane/rollout.mjs "$COMMIT" \
-            --max-parallel "$MAX_PARALLEL" --soak-minutes "$SOAK_MINUTES"
+            --max-parallel "$MAX_PARALLEL" --soak-minutes "$SOAK_MINUTES" --customers "$CUSTOMERS"
 
       - name: keep failed rollouts' logs
         if: failure()
