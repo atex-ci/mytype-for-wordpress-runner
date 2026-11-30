@@ -56,6 +56,8 @@ jobs:
     with:
       GIT_BRANCH: ${{ inputs.GIT_BRANCH }}
       COMMIT: ${{ inputs.COMMIT }}
+      # only create deploys; import, delete and purge only run scripts
+      BUILD: ${{ inputs.ACTION == 'create' }}
 
   main:
     needs: image
