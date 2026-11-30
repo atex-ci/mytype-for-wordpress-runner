@@ -1,0 +1,68 @@
+name: v3-setup
+description: >
+  Machine for the Convox v3 control plane (product repo shared/build/scripts/control-plane): the product repo at
+  one commit, Node, its build tooling, kubectl, and AWS through the mytype-ci-control-plane role.
+
+inputs:
+  commit:
+    description: product repo commit to check out
+    required: true
+  gh-password:
+    description: secrets.GH_PASSWORD, to clone the product repo
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: checkout
+      shell: bash
+      env:
+        COMMIT: ${{ inputs.commit }}
+        GH_PASSWORD: ${{ inputs.gh-password }}
+      run: |
+        git init -q .
+        git remote add origin "https://${{ github.repository_owner }}:${GH_PASSWORD}@github.com/atex-products/mytype-for-wordpress.git"
+        git fetch -q --depth 1 origin "$COMMIT"
+        git checkout -q FETCH_HEAD
+
+    # Same policy as manual-build: .nvmrc, floored at the oldest Node LTS we build on.
+    - name: Resolve Node version
+      id: node-version
+      shell: bash
+      run: |
+        MIN_NODE=22
+        want=$(tr -dc '0-9.' < .nvmrc 2>/dev/null || true)
+        major=${want%%.*}
+        case "$major" in
+          ''|*[!0-9]*) resolved=$MIN_NODE ;;
+          *) if [ "$major" -lt "$MIN_NODE" ]; then resolved=$MIN_NODE; else resolved=$want; fi ;;
+        esac
+        echo "version=$resolved" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/setup-node@v5
+      with:
+        node-version: ${{ steps.node-version.outputs.version }}
+        package-manager-cache: false
+
+    - uses: pnpm/action-setup@v5
+      with:
+        version: 11
+        run_install: false
+
+    # Only the build tooling: zx and the scripts' own dependencies
+    - name: Install dependencies
+      shell: bash
+      run: |
+        pnpm install --frozen-lockfile --filter build
+        echo "$PWD/shared/build/node_modules/.bin" >> "$GITHUB_PATH"
+
+    # deploy-watch.sh keeps a failed rollout's pod logs through kubectl (convox rack kubeconfig)
+    - uses: azure/setup-kubectl@v4
+      with:
+        version: v1.33.0
+
+    # No stored keys: the role trusts this repository's workflows on main only (infra/tofu/control-plane.tf)
+    - uses: aws-actions/configure-aws-credentials@v6
+      with:
+        role-to-assume: arn:aws:iam::401466818267:role/mytype-ci-control-plane
+        aws-region: eu-west-1

@@ -1,0 +1,68 @@
+name: v3-image
+
+# The server image of a branch's head commit, built only when ECR has none. Called by the v3 workflows.
+on:
+  workflow_call:
+    inputs:
+      GIT_BRANCH:
+        type: string
+        required: true
+      COMMIT:
+        description: 'the commit the caller expects at the head of GIT_BRANCH (empty: whatever is there)'
+        type: string
+        required: false
+    outputs:
+      commit:
+        description: the 40-character commit the image is tagged with
+        value: ${{ jobs.check.outputs.commit }}
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.head.outputs.commit }}
+      exists: ${{ steps.ecr.outputs.exists }}
+    steps:
+      - name: resolve the branch head
+        id: head
+        env:
+          GIT_BRANCH: ${{ inputs.GIT_BRANCH }}
+          EXPECTED: ${{ inputs.COMMIT }}
+          GH_PASSWORD: ${{ secrets.GH_PASSWORD }}
+        run: |
+          commit=$(git ls-remote "https://${{ github.repository_owner }}:${GH_PASSWORD}@github.com/atex-products/mytype-for-wordpress.git" "refs/heads/$GIT_BRANCH" | cut -f1)
+          if [ -z "$commit" ]; then echo "no branch $GIT_BRANCH" >&2; exit 1; fi
+          if [ -n "$EXPECTED" ] && [ "$EXPECTED" != "$commit" ]; then
+            echo "$GIT_BRANCH is at $commit now, not $EXPECTED: start again from the installer" >&2
+            exit 1
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::401466818267:role/mytype-ci-control-plane
+          aws-region: eu-west-1
+
+      - name: look for the image
+        id: ecr
+        env:
+          COMMIT: ${{ steps.head.outputs.commit }}
+        run: |
+          if aws ecr describe-images --repository-name mytype-server --image-ids "imageTag=$COMMIT" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: check
+    if: needs.check.outputs.exists == 'false'
+    uses: ./.github/workflows/build-image.yml
+    secrets: inherit
+    with:
+      GIT_BRANCH: ${{ inputs.GIT_BRANCH }}
+      REPOSITORY: 401466818267.dkr.ecr.eu-west-1.amazonaws.com/mytype-server

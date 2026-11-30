@@ -1,0 +1,75 @@
+name: v3-rollout
+
+# Rolls a branch's head out to every active customer on the Convox v3 rack in waves, canary first: product repo
+# shared/build/scripts/control-plane/rollout.mjs. Running it again after a stop goes on from where it stopped.
+on:
+  workflow_dispatch:
+    inputs:
+      GIT_BRANCH:
+        required: true
+        default: main
+      COMMIT:
+        description: 'the head of GIT_BRANCH the installer saw (empty: whatever is there)'
+        required: false
+      MAX_PARALLEL:
+        description: 'deploys at once, 1 to 20'
+        default: '5'
+      SOAK_MINUTES:
+        description: 'minutes the canaries must stay healthy before wave 1'
+        default: '10'
+
+run-name: >
+  v3-rollout · ${{ inputs.GIT_BRANCH }} · ${{ inputs.MAX_PARALLEL }} at once
+
+permissions:
+  id-token: write
+  contents: read
+
+# one rollout at a time
+concurrency:
+  group: v3-rollout
+  cancel-in-progress: false
+
+jobs:
+  image:
+    uses: ./.github/workflows/v3-image.yml
+    secrets: inherit
+    with:
+      GIT_BRANCH: ${{ inputs.GIT_BRANCH }}
+      COMMIT: ${{ inputs.COMMIT }}
+
+  main:
+    needs: image
+    runs-on: ubuntu-latest
+    # GitHub's ceiling for a job; at 5 at once and ~6 minutes a deploy that is about 300 customers
+    timeout-minutes: 360
+    env:
+      CONVOX_TOKEN: ${{ secrets.CONVOX_TOKEN }}
+      DEPLOY_WATCH_DIR: ${{ github.workspace }}/deploy-watch
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/actions
+          path: .runner
+      - uses: ./.runner/.github/actions/v3-setup
+        with:
+          commit: ${{ needs.image.outputs.commit }}
+          gh-password: ${{ secrets.GH_PASSWORD }}
+
+      - name: rollout
+        env:
+          COMMIT: ${{ needs.image.outputs.commit }}
+          MAX_PARALLEL: ${{ inputs.MAX_PARALLEL }}
+          SOAK_MINUTES: ${{ inputs.SOAK_MINUTES }}
+        run: |
+          node shared/build/scripts/control-plane/rollout.mjs "$COMMIT" \
+            --max-parallel "$MAX_PARALLEL" --soak-minutes "$SOAK_MINUTES"
+
+      - name: keep failed rollouts' logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy-watch
+          path: deploy-watch
+          if-no-files-found: ignore
+          retention-days: 14

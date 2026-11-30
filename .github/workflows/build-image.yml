@@ -15,9 +15,21 @@ on:
       PLATFORMS:
         description: 'target platforms (empty = the script default)'
         required: false
+  # the v3 workflows build an image this way when ECR has none for the commit (v3-image.yml)
+  workflow_call:
+    inputs:
+      GIT_BRANCH:
+        type: string
+        required: true
+      REPOSITORY:
+        type: string
+        required: true
+      PLATFORMS:
+        type: string
+        required: false
 
 run-name: >
-  build-image · ${{ github.event.inputs.GIT_BRANCH }} → ${{ github.event.inputs.REPOSITORY }}
+  build-image · ${{ inputs.GIT_BRANCH }} → ${{ inputs.REPOSITORY }}
 
 # id-token: GitHub's OIDC token, exchanged for the push role in the MyType account
 permissions:
@@ -30,7 +42,7 @@ jobs:
     steps:
       - name: checkout
         run: |
-          git clone --branch "${{ github.event.inputs.GIT_BRANCH}}" "https://${{ github.repository_owner }}:${{ secrets.GH_PASSWORD }}@github.com/atex-products/mytype-for-wordpress.git" .
+          git clone --branch "${{ inputs.GIT_BRANCH}}" "https://${{ github.repository_owner }}:${{ secrets.GH_PASSWORD }}@github.com/atex-products/mytype-for-wordpress.git" .
 
       # Same policy as manual-build: .nvmrc, floored at the oldest Node LTS we build on.
       - name: Resolve Node version
@@ -93,8 +105,8 @@ jobs:
       - name: BUILD
         shell: bash
         env:
-          REPOSITORY: ${{ github.event.inputs.REPOSITORY }}
-          INPUT_PLATFORMS: ${{ github.event.inputs.PLATFORMS }}
+          REPOSITORY: ${{ inputs.REPOSITORY }}
+          INPUT_PLATFORMS: ${{ inputs.PLATFORMS }}
         run: |
           if [ -n "$INPUT_PLATFORMS" ]; then export PLATFORMS="$INPUT_PLATFORMS"; fi
           shared/build/scripts/image/build-image.sh "$REPOSITORY" | tee build-image.log
