@@ -1,0 +1,71 @@
+name: v3-deploy
+
+# Deploys one customer on the Convox v3 rack: product repo shared/build/scripts/deploy-v3/index.mjs.
+on:
+  workflow_dispatch:
+    inputs:
+      CUSTOMER:
+        required: true
+      GIT_BRANCH:
+        required: true
+        default: main
+      COMMIT:
+        description: 'the head of GIT_BRANCH the installer saw (empty: whatever is there)'
+        required: false
+      OPERATION:
+        type: choice
+        description: 'deploy: new image; env: the registry environment alone'
+        options: [deploy, env]
+        default: deploy
+
+run-name: >
+  v3-deploy · ${{ inputs.CUSTOMER }} · ${{ inputs.GIT_BRANCH }} · ${{ inputs.OPERATION }}
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: v3-customer-${{ inputs.CUSTOMER }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    uses: ./.github/workflows/v3-image.yml
+    secrets: inherit
+    with:
+      GIT_BRANCH: ${{ inputs.GIT_BRANCH }}
+      COMMIT: ${{ inputs.COMMIT }}
+
+  main:
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CONVOX_TOKEN: ${{ secrets.CONVOX_TOKEN }}
+      DEPLOY_WATCH_DIR: ${{ github.workspace }}/deploy-watch
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/actions
+          path: .runner
+      - uses: ./.runner/.github/actions/v3-setup
+        with:
+          commit: ${{ needs.image.outputs.commit }}
+          gh-password: ${{ secrets.GH_PASSWORD }}
+
+      - name: deploy ${{ inputs.CUSTOMER }}
+        env:
+          CUSTOMER: ${{ inputs.CUSTOMER }}
+          COMMIT: ${{ needs.image.outputs.commit }}
+          OPERATION: ${{ inputs.OPERATION }}
+        run: zx shared/build/scripts/deploy-v3/index.mjs "$CUSTOMER" "$COMMIT" "$OPERATION"
+
+      - name: keep a failed rollout's logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy-watch-${{ inputs.CUSTOMER }}
+          path: deploy-watch
+          if-no-files-found: ignore
+          retention-days: 14

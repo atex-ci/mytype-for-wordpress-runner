@@ -1,0 +1,106 @@
+name: v3-customer
+
+# Creates, imports, deletes or purges one customer on the Convox v3 rack: product repo
+# shared/build/scripts/control-plane/customer.mjs. Dispatched by the installer.
+on:
+  workflow_dispatch:
+    inputs:
+      ACTION:
+        type: choice
+        required: true
+        options: [create, import, delete, purge]
+      CUSTOMER:
+        description: 'customer name: lowercase letters, digits and hyphens, at most 30'
+        required: true
+      GIT_BRANCH:
+        description: 'branch whose head is deployed first (create), and whose scripts run'
+        required: true
+        default: main
+      COMMIT:
+        description: 'the head of GIT_BRANCH the installer saw (empty: whatever is there)'
+        required: false
+      ENV_TYPE:
+        type: choice
+        description: 'create'
+        options: [dev, staging, production]
+        default: dev
+      WORDPRESS_URL:
+        description: 'create: the WordPress site, e.g. https://dev.joynalist.news/'
+        required: false
+      WORDPRESS_USER:
+        description: 'create: the WordPress user the server logs in as'
+        default: sysadmin
+      WAVE:
+        description: 'create, import: 0 canary, 1, 2 (empty: 2 for production, 1 otherwise)'
+        required: false
+      EXPIRES_AT:
+        description: 'create: when a test customer is due to be deleted (ISO time)'
+        required: false
+
+run-name: >
+  v3-customer · ${{ inputs.ACTION }} ${{ inputs.CUSTOMER }}
+
+permissions:
+  id-token: write
+  contents: read
+
+# one operation per customer at a time
+concurrency:
+  group: v3-customer-${{ inputs.CUSTOMER }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    uses: ./.github/workflows/v3-image.yml
+    secrets: inherit
+    with:
+      GIT_BRANCH: ${{ inputs.GIT_BRANCH }}
+      COMMIT: ${{ inputs.COMMIT }}
+
+  main:
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CONVOX_TOKEN: ${{ secrets.CONVOX_TOKEN }}
+      DEPLOY_WATCH_DIR: ${{ github.workspace }}/deploy-watch
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/actions
+          path: .runner
+      - uses: ./.runner/.github/actions/v3-setup
+        with:
+          commit: ${{ needs.image.outputs.commit }}
+          gh-password: ${{ secrets.GH_PASSWORD }}
+
+      - name: ${{ inputs.ACTION }} ${{ inputs.CUSTOMER }}
+        env:
+          ACTION: ${{ inputs.ACTION }}
+          CUSTOMER: ${{ inputs.CUSTOMER }}
+          COMMIT: ${{ needs.image.outputs.commit }}
+          ENV_TYPE: ${{ inputs.ENV_TYPE }}
+          WORDPRESS_URL: ${{ inputs.WORDPRESS_URL }}
+          WORDPRESS_USER: ${{ inputs.WORDPRESS_USER }}
+          WAVE: ${{ inputs.WAVE }}
+          EXPIRES_AT: ${{ inputs.EXPIRES_AT }}
+        run: |
+          script=shared/build/scripts/control-plane/customer.mjs
+          wave=(); [ -n "$WAVE" ] && wave=(--wave "$WAVE")
+          case "$ACTION" in
+            create)
+              expires=(); [ -n "$EXPIRES_AT" ] && expires=(--expires-at "$EXPIRES_AT")
+              node "$script" create "$CUSTOMER" "$COMMIT" --env-type "$ENV_TYPE" \
+                --wordpress-url "$WORDPRESS_URL" --wordpress-user "$WORDPRESS_USER" "${wave[@]}" "${expires[@]}" ;;
+            import) node "$script" import "$CUSTOMER" "${wave[@]}" ;;
+            *) node "$script" "$ACTION" "$CUSTOMER" --confirm "$CUSTOMER" ;;
+          esac
+
+      - name: keep a failed rollout's logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy-watch-${{ inputs.CUSTOMER }}
+          path: deploy-watch
+          if-no-files-found: ignore
+          retention-days: 14
