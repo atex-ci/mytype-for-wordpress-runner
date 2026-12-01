@@ -11,6 +11,10 @@ on:
         description: 'the commit the caller expects at the head of GIT_BRANCH (empty: whatever is there)'
         type: string
         required: false
+      BUILD:
+        description: 'false: only resolve the commit (the caller runs scripts, deploys nothing)'
+        type: boolean
+        default: true
     outputs:
       commit:
         description: the 40-character commit the image is tagged with
@@ -60,7 +64,7 @@ jobs:
 
   build:
     needs: check
-    if: needs.check.outputs.exists == 'false'
+    if: inputs.BUILD && needs.check.outputs.exists == 'false'
     uses: ./.github/workflows/build-image.yml
     secrets: inherit
     with:

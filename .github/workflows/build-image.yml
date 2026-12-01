@@ -109,5 +109,13 @@ jobs:
           INPUT_PLATFORMS: ${{ inputs.PLATFORMS }}
         run: |
           if [ -n "$INPUT_PLATFORMS" ]; then export PLATFORMS="$INPUT_PLATFORMS"; fi
-          shared/build/scripts/image/build-image.sh "$REPOSITORY" | tee build-image.log
+          if ! shared/build/scripts/image/build-image.sh "$REPOSITORY" | tee build-image.log; then
+            # ECR tags are immutable: a run building the same commit at the same time pushed it first
+            commit=$(git rev-parse HEAD)
+            if aws ecr describe-images --repository-name "${REPOSITORY#*/}" --image-ids "imageTag=$commit" >/dev/null 2>&1; then
+              echo "Another run pushed \`$commit\` meanwhile" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            exit 1
+          fi
           echo "Pushed \`$(tail -n 1 build-image.log)\`" >> "$GITHUB_STEP_SUMMARY"
