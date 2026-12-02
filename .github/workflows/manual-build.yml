@@ -7,19 +7,6 @@ on:
         description: 'branch to clone'     
         required: true
         default: 'main'
-      ENVIRONMENT:
-        description: 'deploy to'     
-        required: true
-        default: 'mytype-dev'
-      OPERATION:
-        type: choice
-        description: 'action to perform (full=test & deploy on dev, deploy=build & deploy, upgrade=in place upgrade)'
-        required: true
-        default: 'full'
-        options: 
-          - full
-          - deploy
-          - upgrade
 
 run-name: >
   manual-build · ${{ github.event.inputs.GIT_BRANCH }}
@@ -27,14 +14,10 @@ run-name: >
 jobs:
   main:
     runs-on: ubuntu-latest
-    env: # all these values are stored in the .env file used by the upgrade process
+    env:
       SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-      LOGTAIL_AUTH_TOKEN: ${{ secrets.LOGTAIL_AUTH_TOKEN }}
-      CONVOX_TOKEN: ${{ secrets.CONVOX_TOKEN }}
       GH_REPO_OWNER: ${{ github.repository_owner }} 
       GH_PASSWORD: ${{ secrets.GH_PASSWORD }}
-      DEFAULT_AWS_ACCESS_KEY_ID: ${{ secrets.DEFAULT_AWS_ACCESS_KEY_ID }}
-      DEFAULT_AWS_SECRET_ACCESS_KEY: ${{ secrets.DEFAULT_AWS_SECRET_ACCESS_KEY }}
       
     steps:
       - name: checkout
@@ -50,9 +33,9 @@ jobs:
           echo "hash=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      # The mt4wp commit shows this build (tests, sonar gate, deploy) as its `manual-build` check.
+      # The mt4wp commit shows this build (lint, build, sonar gate) as its `manual-build` check. It deploys nothing:
+      # v3-deploy and v3-rollout do.
       - name: Report the build as pending on the commit
-        if: github.event.inputs.OPERATION == 'full'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GH_PASSWORD }}
@@ -73,7 +56,7 @@ jobs:
       # Started before this job's own setup: the scan is the longest leg of a branch build.
       - name: Start the sonar scan
         id: sonar-scan
-        if: github.event.inputs.OPERATION == 'full' && steps.sonar-passed.outputs.cache-hit != 'true'
+        if: steps.sonar-passed.outputs.cache-hit != 'true'
         env:
           GIT_BRANCH: ${{ github.event.inputs.GIT_BRANCH }}
           GH_PASSWORD: ${{ secrets.GH_PASSWORD }}
@@ -162,15 +145,6 @@ jobs:
           JOB_URL=$(curl -s -H "Authorization: Bearer ${{ secrets.GH_PASSWORD }}" "$JOBS_URL" | jq -r '.jobs[] | select(.name == "${{ github.job }}") | .html_url')
           echo "html_url=$JOB_URL" >> $GITHUB_OUTPUT
 
-      - name: ensure aws cli is present
-        run: |
-          aws --version
-
-      - name: authenticate aws cli
-        run: |
-          aws configure set aws_access_key_id "${{ secrets.DEFAULT_AWS_ACCESS_KEY_ID }}"
-          aws configure set aws_secret_access_key "${{ secrets.DEFAULT_AWS_SECRET_ACCESS_KEY}}"
-      
       # export any variables needed for the build script before running it
       - name: BUILD
         env:
@@ -178,12 +152,10 @@ jobs:
           SONAR_RUN_ID: ${{ steps.sonar-scan.outputs.run-id }}
         run: |
           export GH_PASSWORD="${{ secrets.GH_PASSWORD }}"
-          export DEFAULT_AWS_ACCESS_KEY_ID="${{ secrets.DEFAULT_AWS_ACCESS_KEY_ID }}"
-          export DEFAULT_AWS_SECRET_ACCESS_KEY="${{ secrets.DEFAULT_AWS_SECRET_ACCESS_KEY }}"
-          ./shared/build/boot.sh "${{ github.event.inputs.GIT_BRANCH}}" "${{ steps.jobs.outputs.html_url }}" "${{ github.event.inputs.ENVIRONMENT }}" "${{ secrets.SALT }}" "${{ github.event.inputs.OPERATION }}"
+          ./shared/build/boot.sh "${{ github.event.inputs.GIT_BRANCH}}" "${{ steps.jobs.outputs.html_url }}"
 
       - name: Report the build result on the commit
-        if: always() && github.event.inputs.OPERATION == 'full' && steps.tree.outputs.sha != ''
+        if: always() && steps.tree.outputs.sha != ''
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GH_PASSWORD }}

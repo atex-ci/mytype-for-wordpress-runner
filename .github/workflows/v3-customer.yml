@@ -1,6 +1,6 @@
 name: v3-customer
 
-# Creates, imports, deletes or purges one customer on the Convox v3 rack: product repo
+# Creates, deletes or purges one customer on the Convox v3 rack: product repo
 # shared/build/scripts/control-plane/customer.mjs. Dispatched by the installer.
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
       ACTION:
         type: choice
         required: true
-        options: [create, import, delete, purge]
+        options: [create, delete, purge]
       CUSTOMER:
         description: 'customer name: lowercase letters, digits and hyphens, at most 30'
         required: true
@@ -31,7 +31,7 @@ on:
         description: 'create: the WordPress user the server logs in as'
         default: sysadmin
       WAVE:
-        description: 'create, import: 0 canary, 1, 2 (empty: 2 for production, 1 otherwise)'
+        description: 'create: 0 canary, 1, 2 (empty: 2 for production, 1 otherwise)'
         required: false
       EXPIRES_AT:
         description: 'create: when a test customer is due to be deleted (ISO time)'
@@ -56,7 +56,7 @@ jobs:
     with:
       GIT_BRANCH: ${{ inputs.GIT_BRANCH }}
       COMMIT: ${{ inputs.COMMIT }}
-      # only create deploys; import, delete and purge only run scripts
+      # only create deploys; delete and purge only run scripts
       BUILD: ${{ inputs.ACTION == 'create' }}
 
   main:
@@ -94,7 +94,6 @@ jobs:
               expires=(); [ -n "$EXPIRES_AT" ] && expires=(--expires-at "$EXPIRES_AT")
               node "$script" create "$CUSTOMER" "$COMMIT" --env-type "$ENV_TYPE" \
                 --wordpress-url "$WORDPRESS_URL" --wordpress-user "$WORDPRESS_USER" "${wave[@]}" "${expires[@]}" ;;
-            import) node "$script" import "$CUSTOMER" "${wave[@]}" ;;
             *) node "$script" "$ACTION" "$CUSTOMER" --confirm "$CUSTOMER" ;;
           esac
 
