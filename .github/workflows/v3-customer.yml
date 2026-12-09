@@ -1,6 +1,7 @@
 name: v3-customer
 
-# Creates, deletes or purges one customer on the Convox v3 rack: product repo
+# Creates, deletes or purges one customer on the Convox v3 rack, or copies the GitHub token into its
+# secret (github-token): product repo
 # shared/build/scripts/control-plane/customer.mjs. Dispatched by the installer.
 on:
   workflow_dispatch:
@@ -8,7 +9,7 @@ on:
       ACTION:
         type: choice
         required: true
-        options: [create, delete, purge]
+        options: [create, delete, purge, github-token]
       CUSTOMER:
         description: 'customer name: lowercase letters, digits and hyphens, at most 30'
         required: true
@@ -86,6 +87,8 @@ jobs:
           WORDPRESS_USER: ${{ inputs.WORDPRESS_USER }}
           WAVE: ${{ inputs.WAVE }}
           EXPIRES_AT: ${{ inputs.EXPIRES_AT }}
+          # create and github-token copy it into the customer's secret: the plugin download needs it (JOY-242)
+          GH_PASSWORD: ${{ secrets.GH_PASSWORD }}
         run: |
           script=shared/build/scripts/control-plane/customer.mjs
           wave=(); [ -n "$WAVE" ] && wave=(--wave "$WAVE")
