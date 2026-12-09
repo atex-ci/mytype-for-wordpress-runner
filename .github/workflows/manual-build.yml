@@ -15,7 +15,6 @@ jobs:
   main:
     runs-on: ubuntu-latest
     env:
-      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
       GH_REPO_OWNER: ${{ github.repository_owner }} 
       GH_PASSWORD: ${{ secrets.GH_PASSWORD }}
       
