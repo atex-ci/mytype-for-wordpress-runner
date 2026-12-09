@@ -78,3 +78,17 @@ jobs:
           path: deploy-watch
           if-no-files-found: ignore
           retention-days: 14
+
+  # a failed wave or deploy, or a failed image build before it
+  alert:
+    needs: [image, main]
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/actions
+          path: .runner
+      - uses: ./.runner/.github/actions/v3-alert
+        with:
+          subject: "MyType v3 rollout failed or stopped · ${{ inputs.GIT_BRANCH }}"

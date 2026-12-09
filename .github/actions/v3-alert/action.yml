@@ -1,0 +1,27 @@
+name: v3-alert
+description: >
+  Publishes a failed v3 run to the rack's alert topic mytype-rack-alerts (product repo GOING-LIVE.md → Alarm
+  delivery), so a failed rollout wave or deploy reaches the operators, not only whoever dispatched it.
+
+inputs:
+  subject:
+    description: one line, the alert e-mail's subject
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: aws-actions/configure-aws-credentials@v6
+      with:
+        role-to-assume: arn:aws:iam::401466818267:role/mytype-ci-control-plane
+        aws-region: eu-west-1
+
+    - name: publish
+      shell: bash
+      env:
+        SUBJECT: ${{ inputs.subject }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        aws sns publish --topic-arn arn:aws:sns:eu-west-1:401466818267:mytype-rack-alerts \
+          --subject "${SUBJECT:0:100}" \
+          --message "$SUBJECT. Run: $RUN_URL. Dispatched by ${{ github.actor }}."
