@@ -31,6 +31,8 @@ jobs:
     permissions: read-all
     env:
       COVERAGE_EXCLUDE_PATHS: "*/shared/build/*|*/.nx/*|*/node_modules/.cache/nx/*"
+      # An Nx Cloud outage once skipped every test and still reported success
+      NX_NO_CLOUD: 'true'
     steps:
       - name: checkout
         run: |
@@ -193,9 +195,6 @@ jobs:
           echo $! > audit_pid.txt
         continue-on-error: true
       
-      - name: Start client build (async)
-        run: pnpm --filter client build &
-        continue-on-error: true
       - name: Cache pnpm dependencies
         id: cache-dependencies-save
         if: steps.cache-dependencies-restore.outputs.cache-hit != 'true'
@@ -231,43 +230,8 @@ jobs:
           jq '.targetDefaults.test.dependsOn' nx.json
 
       - name: Run Tests
-        run: |
-          echo "🚀 Running tests with cache..."
-          
-          # Run tests and capture output
-          npx nx run-many --target=test --coverage --parallel 2>&1 | tee test_output.log
-          
-          # Check if there are failed tasks regardless of exit code
-          if grep -q "Failed tasks:" test_output.log; then
-            echo "❌ Some tests failed, analyzing which ones..."
-            
-            # Extract failed projects from the "Failed tasks:" section
-            FAILED_PROJECTS=$(grep -A 50 "Failed tasks:" test_output.log | grep "^- .*:test$" | sed 's/^- \(.*\):test$/\1/' | tr '\n' ',' | sed 's/,$//')
-            
-            if [ -n "$FAILED_PROJECTS" ]; then
-              echo "🔄 Failed projects: $FAILED_PROJECTS"
-              echo "🧹 Cleaning coverage directories for failed projects..."
-              
-              # Clean only coverage directories of failed projects
-              IFS=',' read -ra PROJECTS <<< "$FAILED_PROJECTS"
-              for project in "${PROJECTS[@]}"; do
-                find . -path "*/$project/coverage" -type d -exec rm -rf {} + 2>/dev/null || true
-              done
-              
-              echo "🔄 Retrying failed projects without cache..."
-              npx nx run-many --target=test --coverage --projects="$FAILED_PROJECTS" --skip-nx-cache
-            else
-              echo "⚠️ Could not identify failed projects, retrying all without cache..."
-              find . -name "coverage" -type d -not -path "*/.nx/*" -not -path "*/node_modules/.cache/nx/*" -exec rm -rf {} + 2>/dev/null || true
-              npx nx run-many --target=test --coverage --parallel --skip-nx-cache
-            fi
-          else
-            echo "✅ All tests passed on first attempt"
-          fi
-          
-          # Cleanup
-          rm -f test_output.log
-      
+        run: npx nx run-many --target=test --coverage --parallel
+
       - name: Convert Istanbul to LCOV
         run: |
           npm install -g nyc
@@ -392,8 +356,11 @@ jobs:
             -Dsonar.exclusions=**/node_modules/**,**/dist/**,**/coverage/**,**/*.spec.ts,**/*.test.ts,**/*.spec.tsx,**/*.test.tsx,**/__mocks__/**,**/apps/client/src/components/debug/**,**/shared/build/**,**/types.ts,**/advanced-prosemirror-history.ts,**/*.json,**/*.js,apps/client/src/lib/lokijs.js,apps/client/src/lib/loki-indexed-adapter.js
             -Dsonar.test.inclusions=**/*.spec.ts,**/*.test.ts,**/*.spec.tsx,**/*.test.tsx
 
+      # The server processes analyses one at a time; its queue has kept reports waiting past 5 minutes
       - uses: sonarsource/sonarqube-quality-gate-action@master
-        timeout-minutes: 5
+        timeout-minutes: 15
+        with:
+          pollingTimeoutSec: 840
         env:
           SONAR_TOKEN: ${{ secrets[github.event.inputs.SONAR_KEY] }}
 
