@@ -1,7 +1,8 @@
 name: v3-setup
 description: >
   Machine for the Convox v3 control plane (product repo shared/build/scripts/control-plane): the product repo at
-  one commit, Node, its build tooling, kubectl, and AWS through the mytype-ci-control-plane role.
+  one commit, Node, the Convox CLI, kubectl and zx (Dockerfile here), and AWS through the mytype-ci-control-plane
+  role.
 
 inputs:
   commit:
@@ -25,7 +26,8 @@ runs:
         git fetch -q --depth 1 origin "$COMMIT"
         git checkout -q FETCH_HEAD
 
-    # Same policy as manual-build: .nvmrc, floored at the oldest Node LTS we build on.
+    # .nvmrc's major, floored at the oldest Node LTS we build on: the runner has it installed, an exact version
+    # would be downloaded
     - name: Resolve Node version
       id: node-version
       shell: bash
@@ -33,36 +35,37 @@ runs:
         MIN_NODE=22
         want=$(tr -dc '0-9.' < .nvmrc 2>/dev/null || true)
         major=${want%%.*}
-        case "$major" in
-          ''|*[!0-9]*) resolved=$MIN_NODE ;;
-          *) if [ "$major" -lt "$MIN_NODE" ]; then resolved=$MIN_NODE; else resolved=$want; fi ;;
-        esac
-        echo "version=$resolved" >> "$GITHUB_OUTPUT"
+        if [ -z "$major" ] || [ "$major" -lt "$MIN_NODE" ]; then major=$MIN_NODE; fi
+        echo "version=$major" >> "$GITHUB_OUTPUT"
 
     - uses: actions/setup-node@v5
       with:
         node-version: ${{ steps.node-version.outputs.version }}
         package-manager-cache: false
 
-    - uses: pnpm/action-setup@v5
-      with:
-        version: 11
-        run_install: false
-
-    # Only the build tooling: zx and the scripts' own dependencies
-    - name: Install dependencies
-      shell: bash
-      run: |
-        pnpm install --frozen-lockfile --filter build
-        echo "$PWD/shared/build/node_modules/.bin" >> "$GITHUB_PATH"
-
-    # deploy-watch.sh keeps a failed rollout's pod logs through kubectl (convox rack kubeconfig)
-    - uses: azure/setup-kubectl@v4
-      with:
-        version: v1.33.0
-
     # No stored keys: the role trusts this repository's workflows on main only (infra/tofu/control-plane.tf)
     - uses: aws-actions/configure-aws-credentials@v6
       with:
         role-to-assume: arn:aws:iam::401466818267:role/mytype-ci-control-plane
         aws-region: eu-west-1
+
+    # The deploy-tools workflow pushed them as one image. Without it they are built here, from their own sources.
+    - name: Install the deploy tools
+      shell: bash
+      run: |
+        registry=401466818267.dkr.ecr.eu-west-1.amazonaws.com
+        image=$registry/mytype-deploy-tools:$(sha256sum "$GITHUB_ACTION_PATH/Dockerfile" | cut -c1-12)
+        if ! { aws ecr get-login-password | docker login --username AWS --password-stdin "$registry" && docker pull -q "$image"; }; then
+          echo "::warning::$image cannot be pulled: building it here. Run the deploy-tools workflow."
+          docker build --tag "$image" "$GITHUB_ACTION_PATH"
+        fi
+        # the image has no command: `docker create` needs one, and never runs it
+        container=$(docker create "$image" none)
+        tools=$RUNNER_TEMP/deploy-tools
+        mkdir -p "$tools" shared/build/node_modules
+        docker cp -q "$container:/bin/." "$tools"
+        docker cp -q "$container:/zx/package" shared/build/node_modules/zx
+        docker rm "$container" >/dev/null
+        chmod +x shared/build/node_modules/zx/build/cli.js
+        ln -s "$PWD/shared/build/node_modules/zx/build/cli.js" "$tools/zx"
+        echo "$tools" >> "$GITHUB_PATH"

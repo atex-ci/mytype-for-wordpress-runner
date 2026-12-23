@@ -1,0 +1,47 @@
+name: deploy-tools
+
+# Pushes the v3 workflows' external tools (.github/actions/v3-setup/Dockerfile) to ECR as one image, tagged with
+# the hash of that file: v3-setup pulls the tag of its own copy.
+on:
+  push:
+    branches: [main]
+    paths: [.github/actions/v3-setup/Dockerfile]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-tools
+  cancel-in-progress: false
+
+jobs:
+  main:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      REGISTRY: 401466818267.dkr.ecr.eu-west-1.amazonaws.com
+    steps:
+      - uses: actions/checkout@v5
+
+      # may push to mytype-server and mytype-deploy-tools only (infra/tofu/ci.tf in the product repo)
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::401466818267:role/mytype-ci-image-push
+          aws-region: eu-west-1
+
+      - name: build and push
+        run: |
+          context=.github/actions/v3-setup
+          tag=$(sha256sum "$context/Dockerfile" | cut -c1-12)
+          image=$REGISTRY/mytype-deploy-tools:$tag
+          # ECR tags are immutable: the same file is the same image
+          if aws ecr describe-images --repository-name mytype-deploy-tools --image-ids "imageTag=$tag" >/dev/null 2>&1; then
+            echo "\`$image\` is there already" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
+          docker build --tag "$image" "$context"
+          docker push "$image"
+          echo "Pushed \`$image\`" >> "$GITHUB_STEP_SUMMARY"
